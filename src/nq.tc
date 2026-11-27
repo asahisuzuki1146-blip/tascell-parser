@@ -1,27 +1,69 @@
-worker long nq(int n, int k, long *board) {
-    if (k == n) {
-        return 1;
-    }
-    long count = 0;
-    for (int i = 0; i < n; i++) {
-        int ok = 1;
-        for (int j = 0; j < k; j++) {
-            if (board[j] == i) {
-                ok = 0;
-            }
-            if (board[j] == i + (k - j)) {
-                ok = 0;
-            }
-            if (board[j] == i - (k - j)) {
-                ok = 0;
-            }
-        }
-        if (ok == 1) {
-            board[k] = i;
-            do_two
-                count = count + nq(n, k + 1, board);
-                count = count + nq(n, k + 1, board);
+// N クイーン (並列 for と dynamic_wind の例)
+// n=12 は、4 ワーカで実際にタスクの横取り (put/get) が起きる大きさにしてある
+// 盗まれた範囲 [i1, i2) は、盤面の確定部分 board[0..k-1] をコピーした
+// タスク nq として別のワーカで実行される
+// RUN: -i "1 8" => 92
+// RUN: -i "1 12" => 14200
+decl long nqueens(int n, int k, int from, int to, long *board);
+
+int safe(long *board, int k, int i) {
+    for (int j = 0; j < k; j++) {
+        if (board[j] == i || board[j] == i + (k - j) || board[j] == i - (k - j)) {
+            return 0;
         }
     }
-    return count;
+    return 1;
+}
+
+task nq {
+    in: int n;
+    in: int k;
+    in: int i1;
+    in: int i2;
+    in: long *board;
+    out: long r;
+};
+
+task_body nq {
+    this.r = nqueens(this.n, this.k, this.i1, this.i2, this.board);
+}
+
+task nq_start {
+    in: int n;
+    out: long r;
+};
+
+task_body nq_start {
+    long *board = (long *)malloc(8 * this.n);
+    this.r = nqueens(this.n, 0, 0, this.n, board);
+}
+
+worker long nqueens(int n, int k, int from, int to, long *board) {
+    long s = 0;
+    for (int i : from, to) {
+        if (safe(board, k, i)) {
+            if (k == n - 1) {
+                s++;
+            } else {
+                dynamic_wind
+                    { board[k] = i; }
+                    { s += nqueens(n, k + 1, 0, n, board); }
+                    { board[k] = -1; }
+            }
+        }
+    }
+    handles nq (int i1, int i2) {
+        put: {
+            this.n = n;
+            this.k = k;
+            this.i1 = i1;
+            this.i2 = i2;
+            this.board = (long *)malloc(8 * n);
+            for (int j = 0; j < k; j++) {
+                this.board[j] = board[j];
+            }
+        }
+        get: { s += this.r; }
+    }
+    return s;
 }

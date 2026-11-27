@@ -1,6 +1,35 @@
-worker void hello(int n) {
+// do_two の最小例: n を 2 つの文で計算して足す (n + n)
+// 2 つ目の文が盗まれたときは、タスク copy として別のワーカで実行される
+// RUN: -i "1 21" => 42
+decl int twice(int n);
+
+task copy {
+    in: int n;
+    out: int r;
+};
+
+task_body copy {
+    this.r = this.n;
+}
+
+task hello {
+    in: int n;
+    out: int r;
+};
+
+task_body hello {
+    this.r = twice(this.n);
+}
+
+worker int twice(int n) {
+    int a;
+    int b;
     do_two
-        printf(n);
-        printf(n);
-    hello(n);
+        a = n;
+        b = n;
+    handles copy {
+        put: { this.n = n; }
+        get: { b = this.r; }
+    }
+    return a + b;
 }

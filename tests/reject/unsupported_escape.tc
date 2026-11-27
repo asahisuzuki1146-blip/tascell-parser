@@ -1,0 +1,4 @@
+int f() {
+    printf("a\r");
+    return 0;
+}

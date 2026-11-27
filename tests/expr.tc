@@ -72,6 +72,27 @@ int edges(int u, int v) {
     return a * 10000 + b * 100 + c;
 }
 
+/* SC の特殊形式と同じ名前の関数・変数 (inc(y) が y++ に化けないこと) */
+long inc(long v) {
+    return v + 100;
+}
+
+long not(long v) {
+    return v * 3;
+}
+
+int sc_names(int y, int *p) {
+    int nil = 1;
+    int init = 2;
+    int label = *p;
+    int r = inc(y) + not(y) + nil + init + label;
+    int z = y;
+    int d = z / *p + z - -y;
+    int e = z - --y;
+    int f = z + ++y;
+    return r * 1000000 + d * 10000 + e * 100 + f;
+}
+
 int main() {
     printf("sub3 %d\n", sub3(10, 3, 2));
     printf("divmul %d\n", divmul(12, 3, 2));
@@ -83,6 +104,9 @@ int main() {
     printf("loops %d\n", loops(20));
     printf("ptrs %d\n", ptrs(4));
     printf("edges %d\n", edges(9, 4));
+    int q = 3;
+    printf("sc_names %d\n", sc_names(7, &q));
+    printf("utf8 [%s]\n", "日本語~%");
     printf("str [tab]\t[tilde]~ [quote]\" [bs]\\ 100%%\n");
     return 0;
 }

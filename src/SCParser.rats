@@ -215,9 +215,7 @@ String DefVar =
     LP "def" KW n:Ident t:TypeExpr e:Form RP { yyValue = decl(t, n) + " = " + unparen(e) + ";"; }
   / LP "def" KW n:Ident t:TypeExpr RP        { yyValue = decl(t, n) + ";"; } ;
 
-String FuncName =
-    "csym" Spacing "::" Spacing n:Ident { yyValue = n; }
-  / Ident ;
+String FuncName = Ident ;
 
 /* ------------------------------------------------------------------ */
 /* 型 (宣言子パターンを返す)                                             */
@@ -241,6 +239,8 @@ String Statement =
   / WhileForm
   / ForForm
   / DoTwoForm
+  / DoManyForm
+  / DynamicWindForm
   / ReturnForm
   / BreakForm
   / ContinueForm
@@ -267,10 +267,10 @@ String ForPart =
     LP RP    { yyValue = ""; }
   / f:Form   { yyValue = unparen(stripSemi(f)); } ;
 
+/* (do-two S1 S2 (handles NAME (:put ...) (:get ...)))  handles は必須 */
 String DoTwoForm =
-    LP "do-two" KW s1:Form s2:Form h:Handles? RP
-    { yyValue = "do_two\n" + indent(stmt(s1)) + "\n" + indent(stmt(s2))
-                + (h == null ? "" : "\n" + h); } ;
+    LP "do-two" KW s1:Form s2:Form h:Handles RP
+    { yyValue = "do_two\n" + indent(stmt(s1)) + "\n" + indent(stmt(s2)) + "\n" + h; } ;
 
 String Handles =
     LP "handles" KW name:Ident
@@ -280,6 +280,29 @@ String Handles =
     { yyValue = "handles " + name + " {\n"
                 + indent("put: " + inlineBlock(ps)) + "\n"
                 + indent("get: " + inlineBlock(gs)) + "\n}"; } ;
+
+/* (do-many for V from F to T BODY... (handles NAME (:put from I1 to I2 ...) (:get ...))) */
+String DoManyForm =
+    LP "do-many" KW "for" KW v:Ident "from" KW f:Form "to" KW t:Form
+    bs:Form*
+    LP "handles" KW name:Ident
+    LP ":put" KW "from" KW i1:Ident "to" KW i2:Ident ps:Form* RP
+    LP ":get" KW gs:Form* RP
+    RP RP
+    { yyValue = "for (int " + v + " : " + unparen(f) + ", " + unparen(t) + ") " + block(bs) + "\n"
+                + "handles " + name + " (int " + i1 + ", int " + i2 + ") {\n"
+                + indent("put: " + inlineBlock(ps)) + "\n"
+                + indent("get: " + inlineBlock(gs)) + "\n}"; } ;
+
+/* (dynamic-wind (:before ...) (:body ...) (:after ...)) */
+String DynamicWindForm =
+    LP "dynamic-wind" KW
+    LP ":before" KW bs:Form* RP
+    LP ":body"   KW ms:Form* RP
+    LP ":after"  KW as:Form* RP
+    RP
+    { yyValue = "dynamic_wind\n" + indent(inlineBlock(bs)) + "\n"
+                + indent(inlineBlock(ms)) + "\n" + indent(inlineBlock(as)); } ;
 
 String ReturnForm =
     LP "return" KW e:Form RP { yyValue = "return " + unparen(e) + ";"; }
@@ -339,8 +362,13 @@ String BinOp =
 /* 字句                                                                 */
 /* ------------------------------------------------------------------ */
 
+/* csym::名前 は C の名前をそのまま表す (予約語と同じ名前でもよい) */
 String Ident =
-    !Reserved h:[a-zA-Z_] t:[a-zA-Z0-9_\-.>]* !SymChar Spacing
+    "csym" Spacing "::" Spacing n:RawName { yyValue = n; }
+  / !Reserved n:RawName                   { yyValue = n; } ;
+
+String RawName =
+    h:[a-zA-Z_] t:[a-zA-Z0-9_\-.>]* !SymChar Spacing
     { yyValue = toC(h + flatten(t)); } ;
 
 String Number =

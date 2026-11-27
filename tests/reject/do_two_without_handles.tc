@@ -1,0 +1,5 @@
+worker void w(int n) {
+    do_two
+        a();
+        b();
+}

@@ -42,13 +42,68 @@ body {
     return acc;
   }
 
-  /* sc2c は (- x (- y)) を x--y、(+ x (++ y)) を x+++y と出力してしまう。
-   * 右辺が同じ記号の単項演算なら (exps ...) で包み、括弧付きで出力させる。 */
+  /* sc2c は二項演算子と右辺の単項演算子を空白なしで連結して出力する。
+   *   (- x (- y))      → x--y   (デクリメントになる)
+   *   (+ x (++ y))     → x+++y
+   *   (/ a (mref p))   → a/ に続けて *p (C のコメント開始記号になる)
+   * 右辺が単項演算なら (exps ...) で包み、括弧付きで出力させる。 */
   private static String guardRight(String op, String r) {
-    if (!op.equals("-") && !op.equals("+")) return r;
-    boolean unary = (r.startsWith("(" + op + " ") && countArgs(r) == 1)
-                 || r.startsWith("(" + op + op + " ");
-    return unary ? "(exps " + r + ")" : r;
+    return leftmostUnary(r) != null ? "(exps " + r + ")" : r;
+  }
+
+  /* 単項マイナスの被演算子も、先頭が - や -- で始まると "--" になるので包む */
+  private static String guardNeg(String e) {
+    String u = leftmostUnary(e);
+    return (u != null && (u.equals("-") || u.equals("--"))) ? "(exps " + e + ")" : e;
+  }
+
+  private static String unaryHead(String r) {
+    if (r.startsWith("(- ")) return countArgs(r) == 1 ? "-" : null;
+    String[] heads = { "++", "--", "mref", "ptr", "not" };
+    for (String h : heads) if (r.startsWith("(" + h + " ")) return h;
+    return null;
+  }
+
+  /* sc2c が r を出力したとき、先頭に来る単項演算子 (なければ null)。
+   * 二項演算・添字・フィールド参照・後置 ++/-- は、優先順位によって括弧なしで
+   * 出力されることがあるので、最初の被演算子をたどって調べる。
+   * 例: (/ (- n) x) は "-n/x" と出力されるので、先頭は単項の - */
+  private static final java.util.Set<String> LEFT_HEADS = new java.util.HashSet<String>(
+    java.util.Arrays.asList("+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=",
+                            "and", "or", "=", "+=", "-=", "*=", "/=", "aref", "fref", "inc", "dec"));
+
+  private static String leftmostUnary(String r) {
+    String u = unaryHead(r);
+    if (u != null) return u;
+    if (!r.startsWith("(")) return null;
+    int sp = r.indexOf(' ');
+    if (sp < 0) return null;
+    String head = r.substring(1, sp);
+    if (!LEFT_HEADS.contains(head)) return null;
+    return leftmostUnary(firstArg(r, sp + 1));
+  }
+
+  /* form の位置 start から始まる要素を 1 つ取り出す (括弧・文字列の対応を見る) */
+  private static String firstArg(String form, int start) {
+    int i = start;
+    while (i < form.length() && Character.isWhitespace(form.charAt(i))) i++;
+    int b = i, depth = 0;
+    for (; i < form.length(); i++) {
+      char c = form.charAt(i);
+      if (c == '"') {
+        for (i++; i < form.length() && form.charAt(i) != '"'; i++) if (form.charAt(i) == '\\') i++;
+        if (depth == 0) return form.substring(b, i + 1);
+      } else if (c == '(') {
+        depth++;
+      } else if (c == ')') {
+        if (depth == 0) return form.substring(b, i);
+        depth--;
+        if (depth == 0) return form.substring(b, i + 1);
+      } else if (depth == 0 && Character.isWhitespace(c)) {
+        return form.substring(b, i);
+      }
+    }
+    return form.substring(b);
   }
 
   /* S 式 "(head a b ...)" の引数の個数 (文字列内の括弧は数えない) */
@@ -76,6 +131,26 @@ body {
     return items - 1;  /* 先頭の演算子を除く */
   }
 
+  /* SC (sc2c / Tascell ルール) が特別扱いする名前。C の識別子として使うと、
+   * 別の演算に化けたり (inc(y) → y++)、関数ごとエラーコメントに置き換わったりする。
+   * 一覧は sc-tascell のルール・処理系に現れる語を 1 語ずつ sc2c に通して調べたもの
+   * (tests/README.md 参照)。これらは csym:: を付けて出力する。 */
+  private static final java.util.Set<String> SC_SPECIAL = new java.util.HashSet<String>(
+    java.util.Arrays.asList(
+      "and", "aref", "array", "auto", "begin", "case", "cast", "const", "dec",
+      "def", "default", "defs", "deftype", "do", "enum", "exps", "extern", "fn",
+      "fref", "goto", "inc", "init", "inline", "label", "mref", "nil", "not", "or",
+      "ptr", "register", "restrict", "short", "signed", "sizeof", "static", "struct",
+      "switch", "typedef", "union", "unsigned", "volatile", "wfn"));
+
+  private static String escapeId(String name) {
+    return SC_SPECIAL.contains(name) ? "csym::" + name : name;
+  }
+
+  private static String unescapeId(String name) {
+    return name.startsWith("csym::") ? name.substring(6) : name;
+  }
+
   /* 後置演算子の畳み込み: 添字・関数呼び出し・フィールド参照・後置 ++/-- */
   private static String foldPostfix(String base, xtc.util.Pair<Tail> tail) {
     String acc = base;
@@ -83,7 +158,7 @@ body {
       switch (t.op) {
         case "aref": acc = "(aref " + acc + " " + t.arg + ")"; break;
         case "call": acc = "(" + acc + (t.arg.isEmpty() ? "" : " " + t.arg) + ")"; break;
-        case "fref": acc = acc.equals("this") ? "this." + t.arg
+        case "fref": acc = acc.equals("this") ? "this." + unescapeId(t.arg)
                                               : "(fref " + acc + " " + t.arg + ")"; break;
         case "inc":  acc = "(inc " + acc + ")"; break;
         case "dec":  acc = "(dec " + acc + ")"; break;
@@ -105,20 +180,22 @@ body {
     return t;
   }
 
+  /* ParamList は「名前 TAB 型」を改行でつないだ文字列を返す。
+   * (名前は csym::x のように : を含みうるので、: では区切らない) */
   private static String paramNames(String packed) {
     StringBuilder sb = new StringBuilder();
-    for (String p : packed.split(",")) {
-      String[] parts = p.trim().split(":");
-      if (parts.length == 2) sb.append(parts[0].trim()).append(" ");
+    for (String p : packed.split("\n")) {
+      String[] parts = p.split("\t");
+      if (parts.length == 2) sb.append(parts[0]).append(" ");
     }
     return sb.toString().trim();
   }
 
   private static String paramTypes(String packed) {
     StringBuilder sb = new StringBuilder();
-    for (String p : packed.split(",")) {
-      String[] parts = p.trim().split(":");
-      if (parts.length == 2) sb.append(parts[1].trim()).append(" ");
+    for (String p : packed.split("\n")) {
+      String[] parts = p.split("\t");
+      if (parts.length == 2) sb.append(parts[1]).append(" ");
     }
     return sb.toString().trim();
   }
@@ -129,9 +206,15 @@ body {
          + (kind + " " + ret + " " + paramTypes(params)).trim() + ")";
   }
 
-  /* "(begin a b)" → "a b"  (handles の put/get 本体用) */
+  /* 節の本体: "(begin a b)" → " a b"、単文 "x" → " x"、空 → "" */
+  private static String clause(String s) {
+    String b = unbegin(s);
+    return b.isEmpty() ? "" : " " + b;
+  }
+
+  /* "(begin a b)" → "a b" */
   private static String unbegin(String s) {
-    return s.startsWith("(begin") && s.endsWith(")")
+    return (s.equals("(begin)") || s.startsWith("(begin ")) && s.endsWith(")")
       ? s.substring(6, s.length() - 1).trim() : s;
   }
 
@@ -166,6 +249,7 @@ String TopDecl =
   / TaskExecDecl
   / TaskDecl
   / FuncForwardDecl
+  / FuncProtoDecl
   / GlobalVarDecl
   / FuncDecl ;
 
@@ -210,6 +294,12 @@ String FuncForwardDecl =
     "(" Spacing params:ParamList ")" Spacing ";" Spacing
     { yyValue = "(decl " + sig(name, params, "wfn", ret) + ")"; } ;
 
+/* 通常関数のプロトタイプ: T f(...);  →  (decl (f ...) (fn T ...)) */
+String FuncProtoDecl =
+    ret:TypeSpec name:Identifier
+    "(" Spacing params:ParamList ")" Spacing ";" Spacing
+    { yyValue = "(decl " + sig(name, params, "fn", ret) + ")"; } ;
+
 String WorkerDecl =
     "worker" !IdChar Spacing ret:TypeSpec name:Identifier
     "(" Spacing params:ParamList ")" Spacing
@@ -239,9 +329,9 @@ String TaskDir =
 
 String ParamList =
     t:TypeSpec n:Identifier "," Spacing rest:ParamList
-    { yyValue = n + ":" + t + "," + rest; }
+    { yyValue = n + "\t" + t + "\n" + rest; }
   / t:TypeSpec n:Identifier
-    { yyValue = n + ":" + t; }
+    { yyValue = n + "\t" + t; }
   / /* empty */
     { yyValue = ""; } ;
 
@@ -290,27 +380,45 @@ String ForInit =
   / e:Expr                                          { yyValue = e; }
   / /* empty */                                     { yyValue = "()"; } ;
 
+/* do_two S1 S2 handles NAME { put: {...} get: {...} }
+ *   → (do-two S1 S2 (handles NAME (:put ...) (:get ...)))
+ * Tascell のルールは handles 節を必須としている (tcell-sc1.rule)。 */
 String DoTwoStmt =
-    "do_two" !IdChar Spacing s1:Stmt s2:Stmt h:HandlesOpt
+    "do_two" !IdChar Spacing s1:Stmt s2:Stmt h:Handles
     { yyValue = "(do-two " + s1 + " " + s2 + h + ")"; } ;
 
-String HandlesOpt =
+String Handles =
     "handles" !IdChar Spacing name:Identifier "{" Spacing
-    "put" !IdChar Spacing ":" Spacing put:CompoundStmt
-    "get" !IdChar Spacing ":" Spacing get:CompoundStmt
+    put:PutClause get:GetClause
     "}" Spacing
-    { yyValue = "\n  (handles " + name + "\n    (:put " + unbegin(put) + ")\n    (:get " + unbegin(get) + "))"; }
-  / /* empty */ { yyValue = ""; } ;
+    { yyValue = "\n  (handles " + name + "\n    (:put" + put + ")\n    (:get" + get + "))"; } ;
 
+String PutClause = "put" !IdChar Spacing ":" Spacing b:CompoundStmt { yyValue = clause(b); } ;
+String GetClause = "get" !IdChar Spacing ":" Spacing b:CompoundStmt { yyValue = clause(b); } ;
+
+/* 並列 for (PPoPP 2009 §4.2):
+ *   for (int i : FROM, TO) BODY
+ *   handles NAME (int i1, int i2) { put: {...} get: {...} }
+ *   → (do-many for i from FROM to TO BODY...
+ *        (handles NAME (:put from i1 to i2 ...) (:get ...))) */
 String ParallelForStmt =
     "for" !IdChar Spacing "(" Spacing "int" !IdChar Spacing id:Identifier
     ":" Spacing from:Expr "," Spacing to:Expr ")" Spacing
     body:Stmt
-    { yyValue = "(for " + id + " " + from + " " + to + " " + body + ")"; } ;
+    "handles" !IdChar Spacing name:Identifier
+    "(" Spacing "int" !IdChar Spacing i1:Identifier "," Spacing "int" !IdChar Spacing i2:Identifier ")" Spacing
+    "{" Spacing put:PutClause get:GetClause "}" Spacing
+    { yyValue = "(do-many for " + id + " from " + from + " to " + to + clause(body)
+              + "\n  (handles " + name
+              + "\n    (:put from " + i1 + " to " + i2 + put + ")"
+              + "\n    (:get" + get + ")))"; } ;
 
+/* dynamic_wind BEFORE BODY AFTER
+ *   → (dynamic-wind (:before ...) (:body ...) (:after ...)) */
 String DynamicWindStmt =
     "dynamic_wind" !IdChar Spacing before:Stmt body:Stmt after:Stmt
-    { yyValue = "(dynamic-wind " + before + " " + body + " " + after + ")"; } ;
+    { yyValue = "(dynamic-wind (:before" + clause(before) + ") (:body" + clause(body)
+              + ") (:after" + clause(after) + "))"; } ;
 
 String IfStmt =
     "if" !IdChar Spacing "(" Spacing cond:Expr ")" Spacing then:Stmt "else" !IdChar Spacing els:Stmt
@@ -399,7 +507,7 @@ String UnaryExpr =
     "++" Spacing e:UnaryExpr                       { yyValue = "(++ " + e + ")"; }
   / "--" Spacing e:UnaryExpr                       { yyValue = "(-- " + e + ")"; }
   / "(" Spacing t:TypeSpec ")" Spacing e:UnaryExpr { yyValue = "(cast " + t + " " + e + ")"; }
-  / "-" Spacing e:UnaryExpr                        { yyValue = "(- " + e + ")"; }
+  / "-" Spacing e:UnaryExpr                        { yyValue = "(- " + guardNeg(e) + ")"; }
   / "+" Spacing e:UnaryExpr                        { yyValue = e; }
   / "!" !"=" Spacing e:UnaryExpr                   { yyValue = "(not " + e + ")"; }
   / "*" Spacing e:UnaryExpr                        { yyValue = "(mref " + e + ")"; }
@@ -437,8 +545,11 @@ String Number =
 /* 字句                                                                 */
 /* ------------------------------------------------------------------ */
 
+/* "_" や "__" のように _ だけからなる名前は、csym:: を付けても sc2c が扱えないので受け付けない */
 String Identifier =
-    !Reserved h:[a-zA-Z_] t:[a-zA-Z0-9_]* Spacing { yyValue = h + flatten(t); } ;
+    !Reserved !UnderscoreOnly h:[a-zA-Z_] t:[a-zA-Z0-9_]* Spacing { yyValue = escapeId(h + flatten(t)); } ;
+
+transient void UnderscoreOnly = '_'+ !IdChar ;
 
 transient void IdChar = [a-zA-Z0-9_] ;
 

@@ -1,0 +1,4 @@
+int f() {
+    int __ = 1;
+    return __;
+}

@@ -1,0 +1,5 @@
+worker void w(int n) {
+    for (int i : 0, n) {
+        g(i);
+    }
+}
