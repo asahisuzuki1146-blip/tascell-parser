@@ -9,8 +9,8 @@ worker void loop(int n) {
         i = i + 1;
     }
     if (i == n) {
-        printf(i);
+        printf("%d\n", i);
     } else {
-        printf(0);
+        printf("%d\n", 0);
     }
 }

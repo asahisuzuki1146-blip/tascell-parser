@@ -1,8 +1,11 @@
+// task と task_exec (PPoPP 2009 の構文) の最小構成
+// task_exec は SC の (def (task-body ...)) に変換される
+// RUN: -i "0 21" => 42
 task myTask {
     in: int x;
     out: int result;
 };
 
 task_exec myTask {
-    result(x);
+    this.result = this.x * 2;
 }

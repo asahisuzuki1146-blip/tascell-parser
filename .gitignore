@@ -3,3 +3,4 @@ src/C.java
 src/SCParser.java
 src/TascellC.java
 tests/out/
+build/

@@ -2,10 +2,10 @@ services:
   tascell-parser:
     build: .
     container_name: tascell-parser
-    # ホストの src/ フォルダをコンテナの /workspace にマウント
-    # → ホスト側でファイルを編集してコンテナで即実行できる
+    # リポジトリ全体をコンテナの /workspace にマウント
+    # → ホスト側でファイルを編集してコンテナで即実行できる (src/ も tests/ も見える)
     volumes:
-      - ./src:/workspace/src
+      - .:/workspace
     working_dir: /workspace
     stdin_open: true
     tty: true

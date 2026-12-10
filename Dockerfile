@@ -22,10 +22,12 @@ WORKDIR /opt
 RUN git clone --depth=1 https://github.com/appleseedlab/superc.git
 
 # CLASSPATHを設定
-ENV CLASSPATH="/opt/superc/classes:/usr/share/java/rats-runtime.jar:/usr/share/java/rats.jar"
+ENV CLASSPATH="/usr/share/java/rats-runtime.jar:/usr/share/java/rats.jar"
 
 # sc-tascellをクローンしてc2scppをビルド
-RUN git clone https://github.com/tascell/sc-tascell.git /opt/sc-tascell
+# (テスト結果が上流の変更で変わらないよう、動作確認したコミットに固定している)
+RUN git clone https://github.com/tascell/sc-tascell.git /opt/sc-tascell && \
+    git -C /opt/sc-tascell checkout 4082e39b782292078388e40c0030f6acc0fd7f24
 WORKDIR /opt/sc-tascell/src/c2scpp
 RUN ./configure && make
 
@@ -37,17 +39,7 @@ ENV SC_LISP=clisp
 ENV SC_LISP_PATH=/usr/bin/clisp
 ENV PATH="/opt/sc-tascell/bin:${PATH}"
 
-# パーサのソースをコピーしてビルド
-WORKDIR /workspace/src
-COPY src/TascellC.rats .
-COPY src/SCParser.rats .
-COPY src/Main.java .
-COPY src/SCMain.java .
-
-RUN java xtc.parser.Rats TascellC.rats && \
-    java xtc.parser.Rats SCParser.rats && \
-    javac -cp $CLASSPATH:. TascellC.java Main.java && \
-    javac -cp $CLASSPATH:. SCParser.java SCMain.java
-
+# パーザはイメージには含めず、マウントしたリポジトリで build.sh を使ってビルドする
+# (イメージ内でビルドすると、マウントで隠れたり古いままになったりするため)
 WORKDIR /workspace
 CMD ["/bin/bash"]
